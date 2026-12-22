@@ -6,9 +6,18 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md"]
+  schedule:
+    # Building the encryption library takes 12 minutes. GitHub forgets the cached one after 7 days
+    # without use, so this uses it every 5 days.
+    - cron: "0 4 */5 * *"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -16,12 +25,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - run: npm install --global pnpm@11.20.0
       - run: pnpm install --frozen-lockfile
 
