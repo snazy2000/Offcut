@@ -1,0 +1,187 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #ffffff;
+  --panel: #f4f4f6;
+  --raised: #ffffff;
+  --hover: #ececf0;
+  --active: #e4e5ee;
+  --line: #e3e3e8;
+  --text: #1b1c20;
+  --soft: #5c5e68;
+  --faint: #8b8d98;
+  --accent: #5e6ad2;
+  --danger: #cf3f52;
+  --star: #d99a1c;
+  --selection: #c9cef4;
+
+  --code-keyword: #8a3fb8;
+  --code-string: #2d7d46;
+  --code-number: #b05a1c;
+  --code-comment: #8b8d98;
+  --code-function: #2b62c4;
+  --code-type: #0e7c86;
+  --code-name: #a8323f;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #101113;
+  --panel: #090a0b;
+  --raised: #18191c;
+  --hover: #1b1c20;
+  --active: #24262e;
+  --line: #222429;
+  --text: #e9eaed;
+  --soft: #989ba6;
+  --faint: #6a6d78;
+  --accent: #5e6ad2;
+  --danger: #d94c5f;
+  --star: #e5b143;
+  --selection: #343c78;
+
+  --code-keyword: #c792ea;
+  --code-string: #a5d58a;
+  --code-number: #f0a16e;
+  --code-comment: #6a6d78;
+  --code-function: #82aaff;
+  --code-type: #7fd6d0;
+  --code-name: #ef7f88;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-soft: var(--soft);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+  --color-star: var(--star);
+  --font-sans: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    cursor: default;
+    user-select: none;
+  }
+
+  pre,
+  input,
+  textarea,
+  .cm-content {
+    user-select: text;
+  }
+
+  /* Shows code exactly as it is written, without joining characters such as => into one. */
+  pre,
+  .font-mono,
+  .cm-scroller {
+    font-variant-ligatures: none;
+  }
+
+  /* The arrow that browsers add to a field with suggestions. */
+  input::-webkit-calendar-picker-indicator {
+    display: none !important;
+  }
+
+  ::selection {
+    background: var(--selection);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--faint) 45%, transparent) content-box;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+.menu {
+  z-index: 50;
+  min-width: 190px;
+  max-height: var(--radix-popper-available-height, 70vh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  padding: 4px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+  outline: none;
+}
+
+.menu-item {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 5px;
+  padding: 0 8px;
+  outline: none;
+}
+
+.menu-item svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.menu-item[data-highlighted],
+.menu-item[data-selected="true"],
+.menu-item[data-state="open"] {
+  background: var(--active);
+}
+
+.menu-item[data-disabled]:not([data-disabled="false"]) {
+  opacity: 0.45;
+}
+
+.menu-line {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(0 0 0 / 0.45);
+}
+
+[cmdk-group-heading] {
+  padding: 8px 8px 4px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+}
