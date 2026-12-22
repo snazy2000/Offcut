@@ -1,4 +1,6 @@
-type Clue = [pattern: RegExp, weight: number];
+import { isSql, isSqlServer } from "./detectSql";
+
+type Clue = [pattern: { test: (text: string) => boolean }, weight: number];
 
 /** Signs of each language. Two weak ones or one strong one are enough. */
 const clues: Record<string, Clue[]> = {
@@ -23,7 +25,7 @@ const clues: Record<string, Clue[]> = {
   Rust: [
     [/\bfn \w+(<.*>)?\(.*\)( ->.*)? ?\{/, 2],
     [/\blet mut \b|\bimpl\b.*\{|\bpub (fn|struct|enum)\b|#\[\w+/, 2],
-    [/\w+!\(|::<|&mut /, 1],
+    [/\w!\(|::<|&mut /, 1],
   ],
   Go: [
     [/^package \w+$/m, 2],
@@ -60,13 +62,15 @@ const clues: Record<string, Clue[]> = {
     [/\b(Get|Set|New|Remove|Start|Stop|Write|Invoke|Import|Export|Test)-[A-Z]\w+/, 2],
     [/\$\w+ ?= |\$_\.|-(eq|ne|like|match) /, 1],
   ],
-  Shell: [
+  Bash: [
     [/^#!.*\b(ba|z|k)?sh\b/, 3],
-    [/^\s*(sudo|apt|brew|curl|grep|echo|export|cd|chmod|docker|git|npm|kubectl) /m, 1],
-    [/\$\{?\w+\}?|\bfi$|\bdone$|&& |\| (grep|xargs|awk|sed)/m, 1],
+    [/^\s*(sudo|apt|apt-get|yum|dnf|brew|curl|wget|grep|echo|export|source|cd|ls|rm|cp|mv|mkdir|chmod|chown|find|sed|awk|tar|ssh|scp|rsync|systemctl|journalctl|docker|git|npm|npx|kubectl|helm) \S/m, 1],
+    [/\$\{?\w+\}?|\bfi$|\bdone\b|&& |\| (grep|xargs|awk|sed|sort|head|tail|wc|tee|jq|sh|bash)\b/m, 1],
+    [/^\s*(sudo|apt|apt-get|systemctl|kubectl|chmod|chown) \S|^\s*[a-z][\w-]* (.* )?-{1,2}[a-zA-Z][\w-]*( |=|$)/m, 1],
+    [/\bif \[\[? .* \]\]?; then|\[\[ .* \]\]|; (then|do)$|^\s*\w+\(\) \{$|^set -[eux]/m, 2],
   ],
   SQL: [
-    [/^\s*(select\b[\s\S]+\bfrom|insert into|update \w+ set|delete from|create (table|index|view)|alter table)\b/im, 3],
+    [{ test: isSql }, 3],
   ],
   HTML: [
     [/<!doctype html|<html|<body|<head>/i, 3],
@@ -113,6 +117,7 @@ export function detectLanguage(text: string): string {
     const score = patterns.reduce((sum, [pattern, weight]) => sum + (pattern.test(start) ? weight : 0), 0);
     if (score > bestScore) [best, bestScore] = [language, score];
   }
+  if (best === "SQL" && isSqlServer(start)) return "MS SQL";
   // TypeScript is JavaScript with more in it, so any sign of it decides between the two.
   const typed = clues.TypeScript.some(([pattern]) => pattern.test(start));
   if (best === "JavaScript" && typed) best = "TypeScript";

@@ -2,7 +2,7 @@ import { Command } from "cmdk";
 import { ChevronDown } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useState } from "react";
-import { languageNames, PLAIN } from "../languages";
+import { languageChoices, PLAIN } from "../languages";
 import { LanguageDot } from "../ui";
 
 export function LanguagePicker({
@@ -36,10 +36,11 @@ export function LanguagePicker({
             />
             <Command.List className="max-h-72 overflow-auto p-1">
               <Command.Empty className="p-3 text-center text-faint">No such language.</Command.Empty>
-              {[PLAIN, ...languageNames].map((name) => (
+              {[{ name: PLAIN, keywords: ["none"] }, ...languageChoices].map(({ name, keywords }) => (
                 <Command.Item
                   key={name}
                   value={name}
+                  keywords={keywords}
                   className="menu-item"
                   onSelect={() => {
                     onChange(name === PLAIN ? "" : name);

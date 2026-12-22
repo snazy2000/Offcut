@@ -1,5 +1,6 @@
 /** The colours people know from GitHub, for the languages used most. */
 const colors: Record<string, string> = {
+  Bash: "#7fc241",
   C: "#8a8a8a",
   "C#": "#2f9c3c",
   "C++": "#f34b7d",
