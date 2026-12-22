@@ -1,4 +1,4 @@
-import { Copy, CopyPlus, Ellipsis, Eye, FolderClosed, History, Lock, LockOpen, Star, Trash2 } from "lucide-react";
+import { Copy, CopyPlus, Ellipsis, History, Lock, LockOpen, Star, Trash2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import { api, type Patch, type Snippet } from "../api";
@@ -7,7 +7,10 @@ import { Button, cn, IconButton } from "../ui";
 import { flush, onLeave, saveSoon } from "./autosave";
 import { CodeEditor } from "./CodeEditor";
 import { copySnippet } from "./copySnippet";
+import { FolderPicker } from "./FolderPicker";
+import { Hidden } from "./Hidden";
 import { LanguagePicker } from "./LanguagePicker";
+import { Several } from "./Several";
 import {
   attempt,
   deleteForever,
@@ -15,6 +18,7 @@ import {
   folderPath,
   openDialog,
   restore,
+  setFavourite,
   showError,
   trash,
   useStore,
@@ -23,7 +27,9 @@ import { TagEditor } from "./TagEditor";
 
 export function SnippetEditor() {
   const selected = useStore((s) => s.selected);
+  const marked = useStore((s) => s.marked);
   const revision = useStore((s) => s.revision);
+  if (marked.length > 0) return <Several ids={marked} />;
   if (selected === null) {
     return <div className="flex flex-1 items-center justify-center text-faint">Choose a snippet, or press Ctrl+N.</div>;
   }
@@ -47,6 +53,7 @@ function Editor({ snippet }: { snippet: Snippet }) {
   const { id } = snippet;
   const [title, setTitle] = useState(snippet.title);
   const [language, setLanguage] = useState(snippet.language);
+  const [notes, setNotes] = useState(snippet.notes);
   const [tags, setTags] = useState(snippet.tags);
   const [secret, setSecret] = useState(snippet.secret);
   const [shown, setShown] = useState(!snippet.secret);
@@ -64,15 +71,15 @@ function Editor({ snippet }: { snippet: Snippet }) {
   // On leaving: keep a version, or drop a new snippet that nothing was put in.
   const latest = useRef({ named: true, trashed });
   useEffect(() => {
-    latest.current = { named: title.trim() !== "" || tags.length > 0, trashed };
+    latest.current = { named: title.trim() !== "" || notes.trim() !== "" || tags.length > 0, trashed };
   });
   useEffect(
     () =>
       onLeave(async () => {
         if (latest.current.trashed) return;
         if (!latest.current.named && !body.current.trim()) {
-          await api.setTrashed(id, true);
-          await api.purge(id);
+          await api.changeSnippets([id], { kind: "trash" });
+          await api.changeSnippets([id], { kind: "purge" });
         } else {
           await api.checkpoint(id);
         }
@@ -90,8 +97,8 @@ function Editor({ snippet }: { snippet: Snippet }) {
       {trashed && (
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-4 text-soft">
           <span className="flex-1">This snippet is in the trash.</span>
-          <Button onClick={() => attempt(() => restore(id))}>Restore</Button>
-          <Button look="ghost" onClick={() => attempt(() => deleteForever(id))}>
+          <Button onClick={() => attempt(() => restore([id]))}>Restore</Button>
+          <Button look="ghost" onClick={() => attempt(() => deleteForever([id]))}>
             Delete forever
           </Button>
         </div>
@@ -120,7 +127,7 @@ function Editor({ snippet }: { snippet: Snippet }) {
             <IconButton
               label={favourite ? "Remove from favourites" : "Add to favourites"}
               active={favourite}
-              onClick={() => attempt(() => api.updateSnippet(id, { favourite: !favourite }))}
+              onClick={() => attempt(() => setFavourite([id], !favourite))}
             >
               <Star className={cn("size-4", favourite && "fill-star text-star")} />
             </IconButton>
@@ -157,7 +164,7 @@ function Editor({ snippet }: { snippet: Snippet }) {
                   <DropdownMenu.Item className="menu-item" onSelect={() => attempt(() => duplicate(id))}>
                     <CopyPlus /> Duplicate
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item className="menu-item" onSelect={() => attempt(() => trash(id))}>
+                  <DropdownMenu.Item className="menu-item" onSelect={() => attempt(() => trash([id]))}>
                     <Trash2 /> Move to trash
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
@@ -169,9 +176,24 @@ function Editor({ snippet }: { snippet: Snippet }) {
           </>
         )}
       </div>
+      {(notes || !trashed) && (
+        <input
+          value={notes}
+          readOnly={trashed}
+          spellCheck={false}
+          placeholder="Add a note"
+          aria-label="Notes"
+          title="What this snippet is for. Search finds this too."
+          onChange={(event) => {
+            setNotes(event.target.value);
+            save({ notes: event.target.value });
+          }}
+          className="mx-5 h-6 shrink-0 bg-transparent text-soft outline-none placeholder:text-faint"
+        />
+      )}
       <div className="flex shrink-0 items-start gap-1 border-b border-line pt-1 pr-3 pb-2 pl-3">
         <LanguagePicker language={language} disabled={trashed} onChange={changeLanguage} />
-        {!trashed && <FolderPicker label={folderPath(folders, folderId) || "No folder"} id={id} />}
+        {!trashed && <FolderPicker label={folderPath(folders, folderId) || "No folder"} ids={[id]} />}
         <div className="flex min-h-7 flex-1 items-center">
           <TagEditor
             tags={tags}
@@ -199,45 +221,8 @@ function Editor({ snippet }: { snippet: Snippet }) {
           }}
         />
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-soft">
-          <Lock className="size-5 text-faint" />
-          <p>This snippet is hidden. You can copy it without showing it.</p>
-          <Button onClick={() => setShown(true)}>
-            <Eye className="size-3.5" /> Show
-          </Button>
-        </div>
+        <Hidden text="This snippet is hidden. You can copy it without showing it." onShow={() => setShown(true)} />
       )}
     </section>
-  );
-}
-
-function FolderPicker({ id, label }: { id: number; label: string }) {
-  const folders = useStore((s) => s.folders);
-  return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger
-        aria-label={`Folder: ${label}`}
-        className="flex h-7 max-w-52 items-center gap-1.5 rounded-md px-2 text-soft outline-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <FolderClosed className="size-3.5 shrink-0 text-faint" />
-        <span className="truncate">{label}</span>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content align="start" sideOffset={4} className="menu">
-          <DropdownMenu.Item className="menu-item" onSelect={() => attempt(() => api.moveSnippet(id, null))}>
-            No folder
-          </DropdownMenu.Item>
-          {folders.map((folder) => (
-            <DropdownMenu.Item
-              key={folder.id}
-              className="menu-item"
-              onSelect={() => attempt(() => api.moveSnippet(id, folder.id))}
-            >
-              {folderPath(folders, folder.id)}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
   );
 }

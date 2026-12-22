@@ -52,16 +52,16 @@ export function IconButton({
   );
 }
 
+/** How a field to type or choose in looks. */
+export const FIELD =
+  "h-8 w-full rounded-md border border-line bg-raised px-2.5 outline-none placeholder:text-faint focus:border-accent";
+
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
   return (
     <input
       spellCheck={false}
       autoComplete="off"
-      className={cn(
-        "h-8 w-full rounded-md border border-line bg-raised px-2.5 outline-none placeholder:text-faint",
-        "focus:border-accent",
-        className,
-      )}
+      className={cn(FIELD, className)}
       {...props}
     />
   );

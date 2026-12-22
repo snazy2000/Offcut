@@ -14,7 +14,10 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalRect, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
+};
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
         ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2Environment8,
@@ -39,6 +42,8 @@ use crate::insert;
 pub const QUICK: &str = "quick";
 pub const MAIN: &str = "main";
 
+const QUICK_SIZE: LogicalSize<f64> = LogicalSize::new(760.0, 460.0);
+
 #[derive(Default)]
 pub struct Shell {
     /// When each window was asked for; cleared once it has painted.
@@ -57,9 +62,21 @@ pub struct Shell {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Intent {
-    Open { id: i64 },
+    Open {
+        id: i64,
+    },
     Create,
-    Say { text: String },
+    /// Make a snippet from text that was selected in another app.
+    Save {
+        text: String,
+    },
+    Say {
+        text: String,
+    },
+    /// Show what is new since version `from`.
+    Updated {
+        from: String,
+    },
 }
 
 impl Shell {
@@ -89,7 +106,7 @@ pub fn preload_quick(app: &AppHandle) {
 fn build_quick(app: &AppHandle) {
     let window = WebviewWindowBuilder::new(app, QUICK, WebviewUrl::default())
         .title("Search snippets")
-        .inner_size(760.0, 460.0)
+        .inner_size(QUICK_SIZE.width, QUICK_SIZE.height)
         .center()
         .decorations(false)
         .resizable(false)
@@ -117,10 +134,53 @@ pub fn open_quick(app: &AppHandle) {
     if std::mem::take(&mut *asleep) {
         wake_up(&window);
     }
-    let _ = window.center();
+    move_to_active_screen(&window);
     let _ = window.show();
     let _ = window.set_focus();
     let _ = window.emit_to(QUICK, "quick-shown", ());
+}
+
+/// Puts the search window in the middle of the screen with the active app on it. If there is no
+/// active app, that is the screen with the mouse on it.
+fn move_to_active_screen(window: &WebviewWindow) {
+    let shell = window.state::<Shell>();
+    let mouse = || window.cursor_position().ok().map(|at| (at.x, at.y));
+    let point = insert::middle_of(shell.previous_window()).or_else(mouse);
+    let screen = point.and_then(|(x, y)| window.monitor_from_point(x, y).ok().flatten());
+    let Some(screen) = screen else {
+        let _ = window.center();
+        return;
+    };
+    let position = middle_position(screen.work_area(), screen.scale_factor());
+    let _ = window.set_position(position);
+    // On a screen with another scale the window gets another size, which moves its middle.
+    let _ = window.set_size(QUICK_SIZE);
+    let _ = window.set_position(position);
+}
+
+/// Where the search window's top left corner goes, to be in the middle of `area`.
+fn middle_position(area: &PhysicalRect<i32, u32>, scale: f64) -> PhysicalPosition<i32> {
+    let size = QUICK_SIZE.to_physical::<i32>(scale);
+    PhysicalPosition::new(
+        area.position.x + (area.size.width as i32 - size.width) / 2,
+        area.position.y + (area.size.height as i32 - size.height) / 2,
+    )
+}
+
+/// Makes a snippet from what is selected in the active app, and opens it to be given a name.
+pub fn save_selection(app: &AppHandle) {
+    let text = if insert::is_out_of_reach(insert::active_window()) {
+        Err("That app runs as administrator, and Windows doesn't let other apps copy from it.")
+    } else {
+        insert::selected_text().ok_or("No text was selected, so there is nothing to save.")
+    };
+    let intent = match text {
+        Ok(text) => Intent::Save { text },
+        Err(problem) => Intent::Say {
+            text: problem.into(),
+        },
+    };
+    open_main(app, Some(intent));
 }
 
 /// Undoes hiding the search window a moment ago, with the page as it was.
@@ -165,7 +225,7 @@ pub fn open_main(app: &AppHandle, intent: Option<Intent>) {
     }
     started(&shell, MAIN);
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
-        .title("SimpleSnipMan")
+        .title("Offcut")
         .inner_size(1240.0, 800.0)
         .min_inner_size(820.0, 480.0)
         .center()
@@ -200,6 +260,9 @@ pub fn page_ready(window: &WebviewWindow) {
     let shell = window.state::<Shell>();
     let wanted = shell.opening.lock().unwrap().contains_key(window.label());
     if wanted {
+        if window.label() == QUICK {
+            move_to_active_screen(window);
+        }
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -320,4 +383,26 @@ unsafe fn trim_memory(environment: &ICoreWebView2Environment) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::PhysicalSize;
+
+    #[test]
+    fn search_opens_in_the_middle_of_any_screen() {
+        let area = |x, y, width, height| PhysicalRect {
+            position: PhysicalPosition::new(x, y),
+            size: PhysicalSize::new(width, height),
+        };
+        let middle = |area, scale| {
+            let at = middle_position(&area, scale);
+            (at.x, at.y)
+        };
+        assert_eq!(middle(area(0, 0, 1920, 1040), 1.0), (580, 290));
+        // To the left of the main screen, and above it with a scale of 150%.
+        assert_eq!(middle(area(-1920, 0, 1920, 1040), 1.0), (-1340, 290));
+        assert_eq!(middle(area(0, -2160, 3840, 2160), 1.5), (1350, -1425));
+    }
 }

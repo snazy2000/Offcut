@@ -120,7 +120,7 @@ async fn try_install(app: &AppHandle, update: &Update) -> Result<(), String> {
     update.install(installer).map_err(|error| error.to_string())
 }
 
-/// After an update, something to tell the user when the app starts.
+/// After an update, what to show the user when the app starts.
 pub fn news(app: &AppHandle) -> Option<Intent> {
     let store = app.state::<Store>();
     let from = store.with(|vault| vault.setting(UPDATING_FROM)).ok()??;
@@ -128,8 +128,7 @@ pub fn news(app: &AppHandle) -> Option<Intent> {
         return None;
     }
     let _ = store.with(|vault| vault.set_setting(UPDATING_FROM, ""));
-    let text = format!("Updated to version {}", current(app));
-    (from != current(app)).then_some(Intent::Say { text })
+    (from != current(app)).then_some(Intent::Updated { from })
 }
 
 pub fn from_tray(app: &AppHandle) {

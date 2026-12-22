@@ -2,6 +2,23 @@ import { X } from "lucide-react";
 import { useState } from "react";
 import { useStore } from "./store";
 
+/** A tag is one word, so that #tag works when searching. */
+export function splitTags(text: string) {
+  return text.split(/[\s,#]+/).filter(Boolean);
+}
+
+/** The tags in use, as suggestions for a field with `list="known-tags"`. */
+export function KnownTags() {
+  const known = useStore((s) => s.tags);
+  return (
+    <datalist id="known-tags">
+      {known.map((tag) => (
+        <option key={tag.name} value={tag.name} />
+      ))}
+    </datalist>
+  );
+}
+
 export function TagEditor({
   tags,
   disabled,
@@ -11,13 +28,11 @@ export function TagEditor({
   disabled: boolean;
   onChange: (tags: string[]) => void;
 }) {
-  const known = useStore((s) => s.tags);
   const [text, setText] = useState("");
 
   function add(entered: string) {
     const has = (name: string) => tags.some((tag) => tag.toLowerCase() === name.toLowerCase());
-    // A tag is one word, so that #tag works when searching.
-    const names = entered.split(/[\s,#]+/).filter((name) => name && !has(name));
+    const names = splitTags(entered).filter((name) => !has(name));
     if (names.length > 0) onChange([...tags, ...new Set(names)]);
     setText("");
   }
@@ -55,11 +70,7 @@ export function TagEditor({
           className="h-6 w-24 bg-transparent px-1.5 text-xs outline-none placeholder:text-faint"
         />
       )}
-      <datalist id="known-tags">
-        {known.map((tag) => (
-          <option key={tag.name} value={tag.name} />
-        ))}
-      </datalist>
+      <KnownTags />
     </div>
   );
 }

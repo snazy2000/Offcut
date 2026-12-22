@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { findPlaceholders } from "../placeholders";
+import { fillPlaceholders, findPlaceholders } from "../placeholders";
 import { flush } from "./autosave";
 import { openDialog, select, showToast } from "./store";
 
@@ -11,11 +11,12 @@ export async function copySnippet(id: number) {
     select(id);
     openDialog("fill");
   } else {
-    await copyText(id, body);
+    await copyFilled(id, body, {});
   }
 }
 
-export async function copyText(id: number, text: string) {
+export async function copyFilled(id: number, body: string, values: Record<string, string>) {
+  const { text } = await fillPlaceholders(body, values);
   await api.insertSnippet(id, text, false);
   showToast("Copied");
 }

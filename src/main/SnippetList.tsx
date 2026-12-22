@@ -1,20 +1,25 @@
 import { Copy, CopyPlus, FolderInput, Lock, RotateCcw, Search, Star, Trash2, X } from "lucide-react";
 import { ContextMenu } from "radix-ui";
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { api, type SnippetRow } from "../api";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import type { SnippetRow } from "../api";
 import { cn, IconButton, LanguageDot } from "../ui";
 import { copySnippet } from "./copySnippet";
-import { dragSnippet } from "./Sidebar";
+import { dragSnippets } from "./Sidebar";
 import {
   attempt,
   deleteForever,
   duplicate,
   folderPath,
+  moveTo,
   newSnippet,
   restore,
   search,
   select,
+  selectAll,
+  selectionAt,
+  selectTo,
   setFavourite,
+  toggle,
   trash,
   useStore,
 } from "./store";
@@ -50,6 +55,8 @@ function useVisibleRows(list: RefObject<HTMLDivElement | null>, count: number) {
 export function SnippetList({ width }: { width: number }) {
   const rows = useStore((s) => s.rows);
   const selected = useStore((s) => s.selected);
+  const marked = useStore((s) => s.marked);
+  const isMarked = useMemo(() => new Set(marked), [marked]);
   const query = useStore((s) => s.query);
   const view = useStore((s) => s.view);
   const folders = useStore((s) => s.folders);
@@ -82,22 +89,29 @@ export function SnippetList({ width }: { width: number }) {
   const isNamed = view.kind === "folder" || view.kind === "tag";
   const searchLabel = `Search ${isNamed ? title : title.toLowerCase()}`;
 
-  function step(by: number) {
+  /** With `extend`, everything on the way is selected too. */
+  function step(by: number, extend: boolean) {
     const index = rows.findIndex((row) => row.id === selected);
     const next = rows[Math.max(0, Math.min(rows.length - 1, index + by))];
-    if (next) select(next.id);
+    if (next) (extend ? selectTo : select)(next.id);
   }
 
   function onListKey(event: KeyboardEvent) {
     const row = rows.find((other) => other.id === selected);
-    if (event.key === "ArrowDown") step(1);
-    else if (event.key === "ArrowUp") step(-1);
-    else if (event.key === "PageDown") step(10);
-    else if (event.key === "PageUp") step(-10);
-    else if (event.key === "Home") step(-rows.length);
-    else if (event.key === "End") step(rows.length);
+    const move = (by: number) => step(by, event.shiftKey);
+    if (event.key === "ArrowDown") move(1);
+    else if (event.key === "ArrowUp") move(-1);
+    else if (event.key === "PageDown") move(10);
+    else if (event.key === "PageUp") move(-10);
+    else if (event.key === "Home") move(-rows.length);
+    else if (event.key === "End") move(rows.length);
+    else if (event.ctrlKey && event.key.toLowerCase() === "a") selectAll();
+    else if (event.key === "Escape" && marked.length > 0) select(selected);
     else if (event.key === "Enter") document.querySelector<HTMLElement>(".cm-content")?.focus();
-    else if (event.key === "Delete" && row) attempt(() => (row.deletedAt ? deleteForever(row.id) : trash(row.id)));
+    else if (event.key === "Delete" && row) {
+      const ids = selectionAt(row.id);
+      attempt(() => (row.deletedAt ? deleteForever(ids) : trash(ids)));
+    }
     else return;
     event.preventDefault();
   }
@@ -135,6 +149,7 @@ export function SnippetList({ width }: { width: number }) {
           ref={list}
           role="listbox"
           aria-label={title}
+          aria-multiselectable
           aria-activedescendant={selected ? `snippet-${selected}` : undefined}
           tabIndex={0}
           onKeyDown={onListKey}
@@ -145,7 +160,7 @@ export function SnippetList({ width }: { width: number }) {
               <Item
                 key={row.id}
                 row={row}
-                active={row.id === selected}
+                active={isMarked.size > 0 ? isMarked.has(row.id) : row.id === selected}
                 position={first + index + 1}
                 count={rows.length}
               />
@@ -179,6 +194,12 @@ function Empty() {
   );
 }
 
+function onItemClick(event: MouseEvent, id: number) {
+  if (event.ctrlKey) toggle(id);
+  else if (event.shiftKey) selectTo(id);
+  else select(id);
+}
+
 const Item = memo(function Item({
   row,
   active,
@@ -190,7 +211,7 @@ const Item = memo(function Item({
   position: number;
   count: number;
 }) {
-  const details = row.title ? row.preview : "";
+  const start = row.title ? row.preview : "";
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
@@ -201,9 +222,11 @@ const Item = memo(function Item({
           aria-posinset={position}
           aria-setsize={count}
           draggable
-          onDragStart={(event) => dragSnippet(event, row.id)}
-          onClick={() => select(row.id)}
-          onDoubleClick={() => attempt(() => copySnippet(row.id))}
+          onDragStart={(event) => dragSnippets(event, selectionAt(row.id))}
+          onClick={(event) => onItemClick(event, row.id)}
+          onDoubleClick={(event) => {
+            if (!event.ctrlKey && !event.shiftKey) attempt(() => copySnippet(row.id));
+          }}
           style={{ height: ROW_HEIGHT }}
           className={cn(
             "flex flex-col justify-center gap-0.5 rounded-md px-2.5",
@@ -223,7 +246,11 @@ const Item = memo(function Item({
                 #{tag}
               </span>
             ))}
-            <span className="truncate font-mono">{row.secret ? "Hidden" : details}</span>
+            {row.notes ? (
+              <span className="truncate">{row.notes}</span>
+            ) : (
+              <span className="truncate font-mono">{row.secret ? "Hidden" : start}</span>
+            )}
           </div>
         </div>
       </ContextMenu.Trigger>
@@ -234,33 +261,41 @@ const Item = memo(function Item({
   );
 });
 
+/** For every selected snippet, if `row` is one of them. */
 function Menu({ row }: { row: SnippetRow }) {
   const folders = useStore((s) => s.folders);
+  const ids = selectionAt(row.id);
+  const several = ids.length > 1;
   return (
     <>
-      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => copySnippet(row.id))}>
-        <Copy /> Copy
-      </ContextMenu.Item>
-      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => setFavourite(row.id, !row.favourite))}>
+      {several && <ContextMenu.Label className="px-2 py-1 text-xs text-faint">{ids.length} snippets</ContextMenu.Label>}
+      {!several && (
+        <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => copySnippet(row.id))}>
+          <Copy /> Copy
+        </ContextMenu.Item>
+      )}
+      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => setFavourite(ids, !row.favourite))}>
         <Star /> {row.favourite ? "Remove from favourites" : "Add to favourites"}
       </ContextMenu.Item>
-      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => duplicate(row.id))}>
-        <CopyPlus /> Duplicate
-      </ContextMenu.Item>
+      {!several && (
+        <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => duplicate(row.id))}>
+          <CopyPlus /> Duplicate
+        </ContextMenu.Item>
+      )}
       <ContextMenu.Sub>
         <ContextMenu.SubTrigger className="menu-item">
           <FolderInput /> Move to
         </ContextMenu.SubTrigger>
         <ContextMenu.Portal>
           <ContextMenu.SubContent className="menu">
-            <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => api.moveSnippet(row.id, null))}>
+            <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => moveTo(ids, null))}>
               No folder
             </ContextMenu.Item>
             {folders.map((folder) => (
               <ContextMenu.Item
                 key={folder.id}
                 className="menu-item"
-                onSelect={() => attempt(() => api.moveSnippet(row.id, folder.id))}
+                onSelect={() => attempt(() => moveTo(ids, folder.id))}
               >
                 {folderPath(folders, folder.id)}
               </ContextMenu.Item>
@@ -269,7 +304,7 @@ function Menu({ row }: { row: SnippetRow }) {
         </ContextMenu.Portal>
       </ContextMenu.Sub>
       <ContextMenu.Separator className="menu-line" />
-      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => trash(row.id))}>
+      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => trash(ids))}>
         <Trash2 /> Move to trash
       </ContextMenu.Item>
     </>
@@ -277,12 +312,13 @@ function Menu({ row }: { row: SnippetRow }) {
 }
 
 function TrashMenu({ row }: { row: SnippetRow }) {
+  const ids = selectionAt(row.id);
   return (
     <>
-      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => restore(row.id))}>
+      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => restore(ids))}>
         <RotateCcw /> Restore
       </ContextMenu.Item>
-      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => deleteForever(row.id))}>
+      <ContextMenu.Item className="menu-item" onSelect={() => attempt(() => deleteForever(ids))}>
         <Trash2 /> Delete forever
       </ContextMenu.Item>
     </>

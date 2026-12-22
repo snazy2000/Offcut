@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::key::Key;
 
 /// Each entry upgrades the database by one version. Never edit one that has shipped; add another.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE folders (
     id INTEGER PRIMARY KEY,
     parent_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
@@ -70,7 +71,8 @@ CREATE TRIGGER snippets_fts_update AFTER UPDATE OF title, body ON snippets BEGIN
     VALUES ('delete', old.id, old.title, old.body);
     INSERT INTO snippets_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
 END;
-", "
+",
+    "
 -- Everything a list shows, so that listing doesn't have to decrypt the text of every snippet.
 ALTER TABLE snippets ADD COLUMN start TEXT
     GENERATED ALWAYS AS (substr(ltrim(body, char(9, 10, 13, 32)), 1, 160)) VIRTUAL;
@@ -78,10 +80,48 @@ CREATE INDEX snippets_list ON snippets(
     updated_at, id, folder_id, title, language, favourite, secret, used_at, deleted_at, start
 );
 CREATE INDEX snippets_trash ON snippets(deleted_at) WHERE deleted_at IS NOT NULL;
-"];
+",
+    "
+-- What a snippet is for, and how much it is used (see `rank_after_use`).
+ALTER TABLE snippets ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE snippets ADD COLUMN use_rank REAL NOT NULL DEFAULT 0;
+UPDATE snippets SET use_rank = used_at / 2592000000.0 WHERE used_at IS NOT NULL;
+DROP INDEX snippets_list;
+CREATE INDEX snippets_list ON snippets(
+    updated_at, id, folder_id, title, language, favourite, secret, used_at, deleted_at, start,
+    notes, use_rank
+);
+
+DROP TRIGGER snippets_fts_insert;
+DROP TRIGGER snippets_fts_delete;
+DROP TRIGGER snippets_fts_update;
+DROP TABLE snippets_fts;
+CREATE VIRTUAL TABLE snippets_fts USING fts5(
+    title, body, notes, content='snippets', content_rowid='id', tokenize='trigram'
+);
+INSERT INTO snippets_fts(snippets_fts) VALUES ('rebuild');
+CREATE TRIGGER snippets_fts_insert AFTER INSERT ON snippets BEGIN
+    INSERT INTO snippets_fts(rowid, title, body, notes)
+    VALUES (new.id, new.title, new.body, new.notes);
+END;
+CREATE TRIGGER snippets_fts_delete AFTER DELETE ON snippets BEGIN
+    INSERT INTO snippets_fts(snippets_fts, rowid, title, body, notes)
+    VALUES ('delete', old.id, old.title, old.body, old.notes);
+END;
+CREATE TRIGGER snippets_fts_update AFTER UPDATE OF title, body, notes ON snippets BEGIN
+    INSERT INTO snippets_fts(snippets_fts, rowid, title, body, notes)
+    VALUES ('delete', old.id, old.title, old.body, old.notes);
+    INSERT INTO snippets_fts(rowid, title, body, notes)
+    VALUES (new.id, new.title, new.body, new.notes);
+END;
+",
+];
 
 /// Editing again after a pause this long keeps what was there before as a version.
 const PAUSE_MS: i64 = 2 * 60 * 1000;
+
+/// A use counts for half as much every 30 days.
+const HALF_LIFE_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 
 /// A folder and everything below it.
 const SUBTREE: &str = "WITH RECURSIVE tree(id) AS (
@@ -89,7 +129,7 @@ const SUBTREE: &str = "WITH RECURSIVE tree(id) AS (
 )";
 
 const ROW: &str = "s.id, s.folder_id, s.title, s.language, s.favourite, s.secret, s.updated_at,
-    s.used_at, s.deleted_at, s.start,
+    s.used_at, s.deleted_at, s.start, s.notes,
     (SELECT group_concat(tag, char(31))
      FROM (SELECT tag FROM snippet_tags WHERE snippet_id = s.id ORDER BY tag))";
 
@@ -119,6 +159,7 @@ pub struct SnippetRow {
     pub deleted_at: Option<i64>,
     /// The first line with text. Empty for a secret snippet.
     pub preview: String,
+    pub notes: String,
     pub tags: Vec<String>,
 }
 
@@ -162,9 +203,29 @@ pub struct Patch {
     pub title: Option<String>,
     pub language: Option<String>,
     pub body: Option<String>,
+    pub notes: Option<String>,
     pub favourite: Option<bool>,
     pub secret: Option<bool>,
     pub tags: Option<Vec<String>>,
+}
+
+/// Something to do to several snippets at once.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Change {
+    Move {
+        folder: Option<i64>,
+    },
+    Favourite {
+        on: bool,
+    },
+    Tag {
+        name: String,
+    },
+    Trash,
+    Restore,
+    /// Permanently deletes the ones that are in the trash.
+    Purge,
 }
 
 pub fn now() -> i64 {
@@ -329,8 +390,8 @@ impl Vault {
     pub fn duplicate(&mut self, id: i64) -> Result<i64> {
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO snippets (folder_id, title, language, body, secret, updated_at)
-             SELECT folder_id, trim(title || ' copy'), language, body, secret, ?2
+            "INSERT INTO snippets (folder_id, title, language, body, notes, secret, updated_at)
+             SELECT folder_id, trim(title || ' copy'), language, body, notes, secret, ?2
              FROM snippets WHERE id = ?1",
             params![id, now()],
         )?;
@@ -350,7 +411,7 @@ impl Vault {
             |row| {
                 Ok(Snippet {
                     row: to_row(row)?,
-                    body: row.get(11)?,
+                    body: row.get(12)?,
                 })
             },
         )
@@ -381,6 +442,12 @@ impl Vault {
              WHERE id = ?1",
             params![id, patch.favourite, patch.secret],
         )?;
+        if let Some(notes) = &patch.notes {
+            tx.execute(
+                "UPDATE snippets SET notes = ?2 WHERE id = ?1",
+                params![id, notes],
+            )?;
+        }
         if let Some(tags) = &patch.tags {
             tx.execute("DELETE FROM snippet_tags WHERE snippet_id = ?1", [id])?;
             for tag in tags.iter().map(|tag| tag.trim()).filter(|t| !t.is_empty()) {
@@ -393,35 +460,55 @@ impl Vault {
         tx.commit()
     }
 
-    pub fn move_snippet(&self, id: i64, folder_id: Option<i64>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE snippets SET folder_id = ?2 WHERE id = ?1",
-            params![id, folder_id],
-        )?;
-        Ok(())
+    /// Does the same thing to every snippet in `ids`, or to none if that fails.
+    pub fn change(&mut self, ids: &[i64], change: &Change) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            match change {
+                Change::Move { folder } => tx.execute(
+                    "UPDATE snippets SET folder_id = ?2 WHERE id = ?1",
+                    params![id, folder],
+                )?,
+                Change::Favourite { on } => tx.execute(
+                    "UPDATE snippets SET favourite = ?2 WHERE id = ?1",
+                    params![id, on],
+                )?,
+                Change::Tag { name } => tx.execute(
+                    "INSERT OR IGNORE INTO snippet_tags VALUES (?1, ?2)",
+                    params![id, name.trim()],
+                )?,
+                Change::Trash => tx.execute(
+                    "UPDATE snippets SET deleted_at = ?2 WHERE id = ?1",
+                    params![id, now()],
+                )?,
+                Change::Restore => {
+                    tx.execute("UPDATE snippets SET deleted_at = NULL WHERE id = ?1", [id])?
+                }
+                Change::Purge => tx.execute(
+                    "DELETE FROM snippets WHERE deleted_at IS NOT NULL AND id = ?1",
+                    [id],
+                )?,
+            };
+        }
+        tx.commit()
     }
 
-    pub fn set_trashed(&self, id: i64, trashed: bool) -> Result<()> {
-        self.conn.execute(
-            "UPDATE snippets SET deleted_at = ?2 WHERE id = ?1",
-            params![id, trashed.then(now)],
-        )?;
-        Ok(())
-    }
-
-    /// Permanently deletes one snippet from the trash, or all of them.
-    pub fn purge(&self, id: Option<i64>) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM snippets WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)",
-            [id],
-        )?;
+    pub fn empty_trash(&self) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM snippets WHERE deleted_at IS NOT NULL", [])?;
         Ok(())
     }
 
     pub fn mark_used(&self, id: i64) -> Result<()> {
+        self.mark_used_at(id, now())
+    }
+
+    fn mark_used_at(&self, id: i64, now: i64) -> Result<()> {
+        let query = "SELECT use_rank FROM snippets WHERE id = ?1";
+        let rank: f64 = self.conn.query_row(query, [id], |row| row.get(0))?;
         self.conn.execute(
-            "UPDATE snippets SET used_at = ?2 WHERE id = ?1",
-            params![id, now()],
+            "UPDATE snippets SET used_at = ?2, use_rank = ?3 WHERE id = ?1",
+            params![id, now, rank_after_use(rank, now)],
         )?;
         Ok(())
     }
@@ -441,8 +528,8 @@ impl Vault {
         tags.collect()
     }
 
-    /// Snippets in `filter` that match every word of `query`. A word can be anywhere in the title or
-    /// body, or start a tag or language; `#word` matches only tags.
+    /// Snippets in `filter` that match every word of `query`. A word can be anywhere in the title,
+    /// notes or body, or start a tag or language; `#word` matches only tags.
     pub fn find(&self, filter: &Filter, query: &str, limit: u32) -> Result<Vec<SnippetRow>> {
         let mut values: Vec<Value> = Vec::new();
         let mut add = |value: Value| {
@@ -498,9 +585,10 @@ impl Vault {
             let title = escape_like(query.trim());
             let starts = add(Value::Text(format!("{title}%")));
             let anywhere = add(Value::Text(format!("%{title}%")));
+            // An edit counts like one use, so that a new snippet isn't below everything else.
             format!(
                 "s.title LIKE {starts} ESCAPE '\\' DESC, s.title LIKE {anywhere} ESCAPE '\\' DESC,
-                 s.favourite DESC, {recent}"
+                 s.favourite DESC, max(s.use_rank, s.updated_at / {HALF_LIFE_MS:.1}) DESC"
             )
         } else {
             match filter {
@@ -572,6 +660,14 @@ impl Vault {
     }
 }
 
+/// How much a snippet is used, as one number that only changes when it is used. It is the base-2
+/// logarithm of all its uses added up, each worth twice as much as one a half-life earlier. So the
+/// order between two snippets stays right as time goes by, without updating either.
+fn rank_after_use(rank: f64, now: i64) -> f64 {
+    let now = now as f64 / HALF_LIFE_MS;
+    now + (rank - now).exp2().ln_1p() / std::f64::consts::LN_2
+}
+
 fn save_version(conn: &Connection, id: i64) -> Result<()> {
     conn.execute(
         "INSERT INTO versions (snippet_id, title, language, body, saved_at)
@@ -590,7 +686,7 @@ fn to_row(row: &Row) -> Result<SnippetRow> {
     let secret = row.get(5)?;
     let start: String = row.get(9)?;
     let first_line = start.lines().next().map(str::trim);
-    let tags: Option<String> = row.get(10)?;
+    let tags: Option<String> = row.get(11)?;
     Ok(SnippetRow {
         id: row.get(0)?,
         folder_id: row.get(1)?,
@@ -602,6 +698,7 @@ fn to_row(row: &Row) -> Result<SnippetRow> {
         used_at: row.get(7)?,
         deleted_at: row.get(8)?,
         preview: first_line.filter(|_| !secret).unwrap_or_default().into(),
+        notes: row.get(10)?,
         tags: tags.map_or_else(Vec::new, |t| t.split('\u{1f}').map(Into::into).collect()),
     })
 }
@@ -708,6 +805,13 @@ pub mod tests {
     fn body(text: &str) -> Patch {
         Patch {
             body: Some(text.into()),
+            ..Patch::default()
+        }
+    }
+
+    fn notes(text: &str) -> Patch {
+        Patch {
+            notes: Some(text.into()),
             ..Patch::default()
         }
     }
@@ -833,13 +937,112 @@ pub mod tests {
             conn.execute_batch(MIGRATIONS[0]).unwrap();
             conn.execute_batch(
                 "INSERT INTO snippets (title, body, updated_at) VALUES ('Old', '\n\n  kept', 5);
+                 INSERT INTO snippets (title, body, updated_at, used_at)
+                 VALUES ('Used', 'kept', 5, 9);
                  PRAGMA user_version = 1;",
             )
             .unwrap();
         }
-        let vault = Vault::open(&path, &KEY).unwrap();
+        let mut vault = Vault::open(&path, &KEY).unwrap();
         let rows = vault.find(&Filter::All, "kept", 10).unwrap();
-        assert_eq!((&*rows[0].title, &*rows[0].preview), ("Old", "kept"));
+        assert_eq!(titles(&vault, Filter::All, "kept"), ["Used", "Old"]);
+        assert_eq!((&*rows[1].title, &*rows[1].preview), ("Old", "kept"));
+
+        // The search index was made again, and still follows changes.
+        let old = rows[1].id;
+        vault.update(old, &body("something else")).unwrap();
+        vault.update(old, &notes("For the printer")).unwrap();
+        assert_eq!(titles(&vault, Filter::All, "kept"), ["Used"]);
+        assert_eq!(titles(&vault, Filter::All, "printer"), ["Old"]);
+    }
+
+    #[test]
+    fn notes_are_found_and_copied_along() {
+        let mut vault = vault("notes");
+        let id = add(&mut vault, None, "Key", "x");
+        vault.update(id, &notes("Weather station")).unwrap();
+        assert_eq!(titles(&vault, Filter::All, "weather"), ["Key"]);
+        let copy = vault.duplicate(id).unwrap();
+        assert_eq!(vault.snippet(copy).unwrap().row.notes, "Weather station");
+        vault.update(id, &notes("")).unwrap();
+        assert_eq!(titles(&vault, Filter::All, "weather"), ["Key copy"]);
+    }
+
+    #[test]
+    fn what_is_used_often_comes_first() {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let mut vault = vault("use");
+        let now = now();
+        let mut used = |title: &str, days_ago: &[i64]| {
+            let id = add(&mut vault, None, title, "docker");
+            vault
+                .update_at(id, &body("docker"), now - 400 * DAY)
+                .unwrap();
+            for days in days_ago {
+                vault.mark_used_at(id, now - days * DAY).unwrap();
+            }
+        };
+        used("Never", &[]);
+        used("Once, today", &[0]);
+        used("Often, last month", &[24, 23, 22, 21, 20]);
+        used("Often, last year", &[304, 303, 302, 301, 300]);
+        assert_eq!(
+            titles(&vault, Filter::All, "docker"),
+            [
+                "Often, last month",
+                "Once, today",
+                "Often, last year",
+                "Never"
+            ]
+        );
+        add(&mut vault, None, "Docker", "x");
+        assert_eq!(titles(&vault, Filter::All, "docker")[0], "Docker");
+    }
+
+    #[test]
+    fn changes_several_at_once() {
+        let mut vault = vault("several");
+        let folder = vault.create_folder(None, "web").unwrap();
+        let ids = ["a", "b", "c"].map(|title| add(&mut vault, None, title, "x"));
+        let two = &ids[..2];
+
+        vault
+            .change(
+                two,
+                &Change::Move {
+                    folder: Some(folder),
+                },
+            )
+            .unwrap();
+        assert_eq!(titles(&vault, Filter::Folder { id: folder }, "").len(), 2);
+        // The same tag in other letters is not added twice.
+        for name in ["ui", " UI "] {
+            vault
+                .change(two, &Change::Tag { name: name.into() })
+                .unwrap();
+        }
+        assert_eq!(
+            vault.tags().unwrap(),
+            [Tag {
+                name: "ui".into(),
+                count: 2
+            }]
+        );
+        vault.change(two, &Change::Favourite { on: true }).unwrap();
+        assert_eq!(titles(&vault, Filter::Favourites, "").len(), 2);
+
+        // Only what is in the trash can be deleted forever.
+        vault.change(&ids, &Change::Purge).unwrap();
+        vault.change(two, &Change::Trash).unwrap();
+        assert_eq!(titles(&vault, Filter::All, ""), ["c"]);
+        vault.change(&ids[..1], &Change::Restore).unwrap();
+        vault.change(&ids, &Change::Purge).unwrap();
+        assert_eq!(titles(&vault, Filter::All, "").len(), 2);
+
+        // One that can't be changed means that none are.
+        let nowhere = Change::Move { folder: Some(999) };
+        assert!(vault.change(&ids, &nowhere).is_err());
+        assert_eq!(titles(&vault, Filter::Folder { id: folder }, ""), ["a"]);
     }
 
     #[test]
@@ -893,8 +1096,8 @@ pub mod tests {
         let trashed = vault.find(&Filter::Trash, "", 10).unwrap();
         assert_eq!(trashed[0].folder_id, None);
 
-        vault.set_trashed(trashed[0].id, false).unwrap();
-        vault.purge(None).unwrap();
+        vault.change(&[trashed[0].id], &Change::Restore).unwrap();
+        vault.empty_trash().unwrap();
         assert_eq!(titles(&vault, Filter::All, ""), ["Hook"]);
     }
 

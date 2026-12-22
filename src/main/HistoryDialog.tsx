@@ -6,6 +6,7 @@ import { api, type Snippet, type Version } from "../api";
 import { Button, cn, LanguageDot } from "../ui";
 import { loadLanguage } from "./CodeEditor";
 import { codeTheme } from "./codeTheme";
+import { Hidden } from "./Hidden";
 import { Modal } from "./Modal";
 import { ask, attempt, openDialog, restoreVersion, showError, showToast } from "./store";
 
@@ -13,6 +14,7 @@ export function HistoryDialog({ id }: { id: number }) {
   const [current, setCurrent] = useState<Snippet | null>(null);
   const [versions, setVersions] = useState<Version[]>([]);
   const [chosen, setChosen] = useState<Version | null>(null);
+  const [shown, setShown] = useState(false);
 
   useEffect(() => {
     Promise.all([api.snippet(id), api.versions(id)]).then(([snippet, all]) => {
@@ -83,7 +85,11 @@ export function HistoryDialog({ id }: { id: number }) {
                 Restore
               </Button>
             </div>
-            <Compare version={chosen} current={current} />
+            {current.secret && !shown ? (
+              <Hidden text="This snippet is hidden, and so are its older versions." onShow={() => setShown(true)} />
+            ) : (
+              <Compare version={chosen} current={current} />
+            )}
           </div>
         </div>
       ) : (

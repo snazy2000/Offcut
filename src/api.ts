@@ -14,11 +14,18 @@ export type SnippetRow = {
   usedAt: number | null;
   deletedAt: number | null;
   preview: string;
+  notes: string;
   tags: string[];
 };
 export type Snippet = SnippetRow & { body: string };
 export type Version = { id: number; title: string; language: string; body: string; savedAt: number };
-export type Patch = Partial<Pick<Snippet, "title" | "language" | "body" | "favourite" | "secret" | "tags">>;
+export type Patch = Partial<Pick<Snippet, "title" | "language" | "body" | "notes" | "favourite" | "secret" | "tags">>;
+/** Something to do to several snippets at once. */
+export type Change =
+  | { kind: "move"; folder: number | null }
+  | { kind: "favourite"; on: boolean }
+  | { kind: "tag"; name: string }
+  | { kind: "trash" | "restore" | "purge" };
 
 export type Filter =
   | { kind: "all" | "favourites" | "recent" | "trash" }
@@ -29,8 +36,13 @@ export type Theme = "system" | "dark" | "light";
 export type Settings = {
   theme: Theme;
   enter: "paste" | "copy";
+  /** What the clipboard holds after pasting: what it held before, or the snippet. */
+  afterPaste: "restore" | "keep";
+  /** Shortcuts that work in every app. Empty if turned off. */
   hotkey: string;
   hotkeyWorks: boolean;
+  saveHotkey: string;
+  saveHotkeyWorks: boolean;
   autostart: boolean;
   backupDir: string;
   lastBackup: number | null;
@@ -42,7 +54,11 @@ export type Settings = {
 };
 /** Whatever came of it, the text is on the clipboard. See src-tauri/src/insert.rs. */
 export type Outcome = "copied" | "pasted" | "blocked" | "failed";
-export type Intent = { kind: "open"; id: number } | { kind: "create" } | { kind: "say"; text: string };
+export type Intent =
+  | { kind: "open"; id: number }
+  | { kind: "create" }
+  | { kind: "save" | "say"; text: string }
+  | { kind: "updated"; from: string };
 
 /** Everything the page can ask the app to do. See src-tauri/src/commands.rs. */
 export const api = {
@@ -58,18 +74,21 @@ export const api = {
   createSnippet: (folderId: number | null) => invoke<number>("create_snippet", { folderId }),
   duplicateSnippet: (id: number) => invoke<number>("duplicate_snippet", { id }),
   updateSnippet: (id: number, patch: Patch) => invoke<void>("update_snippet", { id, patch }),
-  moveSnippet: (id: number, folderId: number | null) => invoke<void>("move_snippet", { id, folderId }),
-  setTrashed: (id: number, trashed: boolean) => invoke<void>("set_trashed", { id, trashed }),
-  /** Permanently deletes one snippet from the trash, or without an id all of them. */
-  purge: (id?: number) => invoke<void>("purge", { id }),
+  changeSnippets: (ids: number[], what: Change) => invoke<void>("change_snippets", { ids, what }),
+  emptyTrash: () => invoke<void>("empty_trash"),
 
   checkpoint: (id: number) => invoke<void>("checkpoint", { id }),
   versions: (id: number) => invoke<Version[]>("versions", { id }),
   restoreVersion: (versionId: number) => invoke<void>("restore_version", { versionId }),
   clearHistory: (id: number) => invoke<void>("clear_history", { id }),
 
-  /** Copies the filled-in text and, with `paste`, pastes it into the previous app. */
-  insertSnippet: (id: number, text: string, paste: boolean) => invoke<Outcome>("insert_snippet", { id, text, paste }),
+  /**
+   * Copies the filled-in text and, with `paste`, pastes it into the previous app. The cursor there then
+   * moves back over the last `back` characters.
+   */
+  insertSnippet: (id: number, text: string, paste: boolean, back = 0) =>
+    invoke<Outcome>("insert_snippet", { id, text, paste, back }),
+  clipboardText: () => invoke<string>("clipboard_text"),
 
   isUnlocked: () => invoke<boolean>("is_unlocked"),
   unlock: (recoveryKey: string) => invoke<void>("unlock", { recoveryKey }),
@@ -81,10 +100,13 @@ export const api = {
     invoke<{ path: string; count: number }>("export_all", { path, extensions }),
 
   settings: () => invoke<Settings>("settings"),
-  setSetting: (name: "theme" | "enter" | "backup_dir" | "recovery_saved" | "check_updates", value: string) =>
-    invoke<void>("set_setting", { name, value }),
+  setSetting: (
+    name: "theme" | "enter" | "after_paste" | "backup_dir" | "recovery_saved" | "check_updates",
+    value: string,
+  ) => invoke<void>("set_setting", { name, value }),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
-  setHotkey: (hotkey: string) => invoke<void>("set_hotkey", { hotkey }),
+  /** With empty `keys` it is turned off. */
+  setHotkey: (name: "hotkey" | "save_hotkey", keys: string) => invoke<void>("set_hotkey", { name, keys }),
   /** Answers the newer version, if there is one. */
   checkUpdate: () => invoke<string | null>("check_update"),
   /** Ends the app and opens the new version. If it can't, the app says why. */

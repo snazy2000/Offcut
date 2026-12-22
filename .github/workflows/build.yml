@@ -58,6 +58,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For the change log.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: installer
@@ -67,9 +69,12 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           # Missing if the tag and the version in Cargo.toml differ.
-          installer="SimpleSnipMan_${version}_x64-setup.exe"
+          installer="Offcut_${version}_x64-setup.exe"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$installer"
           jq --null-input --arg version "$version" --arg url "$url" --rawfile signature "$installer.sig" \
             '{$version, platforms: {"windows-x86_64": {$url, $signature}}}' > latest.json
+          # GitHub starts a new line at every line break, so the wrapped lines are joined.
+          awk -v heading="## $version" '{ sub(/\r$/, "") } /^## / { on = $0 == heading; next } on' \
+            CHANGELOG.md | sed -z 's/\n  */ /g; s/^\n*//' > notes.md
           gh release create "$GITHUB_REF_NAME" "$installer" latest.json \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "SimpleSnipMan $version"
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --title "Offcut $version"

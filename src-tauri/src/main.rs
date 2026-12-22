@@ -1,4 +1,4 @@
-//! SimpleSnipMan: an encrypted snippet manager that waits in the tray.
+//! Offcut: an encrypted snippet manager that waits in the tray.
 
 // Tests keep a console, otherwise their results are invisible.
 #![cfg_attr(not(any(debug_assertions, test)), windows_subsystem = "windows")]
@@ -20,9 +20,9 @@ use tauri::{
     App, AppHandle, Manager, RunEvent, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_window_state::StateFlags;
 
+use commands::HOTKEYS;
 use shell::{in_background, Intent, Shell, MAIN, QUICK};
 use store::Store;
 use update::Updates;
@@ -33,11 +33,12 @@ const TRAY_ONLY: &str = "--tray";
 /// A folder to use instead of the real vault, for trying things out.
 const TEST_DIR: &str = "SNIP_DATA_DIR";
 
-/// From the tray menu, and from launching the app again, such as `simplesnipman.exe --quick`.
+/// From the tray menu, and from launching the app again, such as `offcut.exe --quick`.
 fn run_action(app: &AppHandle, action: &str) {
     match action.trim_start_matches("--") {
         "quick" => in_background(app, shell::open_quick),
         "hide" => in_background(app, shell::hide_quick),
+        "save" => in_background(app, shell::save_selection),
         "main" => in_background(app, |app| shell::open_main(app, None)),
         "new" => in_background(app, |app| shell::open_main(app, Some(Intent::Create))),
         "close-main" => in_background(app, |app| {
@@ -57,17 +58,15 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         None => app.path().app_local_data_dir()?.join("vault"),
     };
     let store = Store::start(dir)?;
-    let hotkey = store
-        .with(|vault| vault.setting("hotkey"))
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| commands::DEFAULT_HOTKEY.into());
+    let keys = HOTKEYS.each_ref().map(|hotkey| hotkey.keys(&store));
     app.manage(store);
 
-    // If another app has the hotkey, the settings page says so.
-    match app.global_shortcut().register(hotkey.as_str()) {
-        Ok(()) => shell::log("hotkey registered"),
-        Err(error) => shell::log(&format!("hotkey unavailable: {error}")),
+    // If another app has a hotkey, the settings page says so.
+    for (hotkey, keys) in HOTKEYS.iter().zip(keys) {
+        match hotkey.register(app.handle(), &keys) {
+            Ok(()) => shell::log(&format!("hotkey registered: {keys}")),
+            Err(error) => shell::log(&format!("hotkey unavailable: {error}")),
+        }
     }
 
     let item = |id, text| MenuItem::with_id(app, id, text, true, None::<&str>);
@@ -77,7 +76,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         &[
             &item("quick", "Search snippets")?,
             &item("new", "New snippet")?,
-            &item("main", "Open SimpleSnipMan")?,
+            &item("main", "Open Offcut")?,
             &update_item,
             &item("quit", "Quit")?,
         ],
@@ -85,7 +84,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Updates::new(update_item));
     TrayIconBuilder::new()
         .icon(app.default_window_icon().ok_or("missing icon")?.clone())
-        .tooltip("SimpleSnipMan")
+        .tooltip("Offcut")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| run_action(app, event.id().as_ref()))
@@ -148,15 +147,7 @@ fn main() {
                 .with_denylist(&[QUICK])
                 .build(),
         )
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        in_background(app, shell::toggle_quick);
-                    }
-                })
-                .build(),
-        )
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Shell::default())
         .invoke_handler(tauri::generate_handler![
             commands::folders,
@@ -170,14 +161,14 @@ fn main() {
             commands::create_snippet,
             commands::duplicate_snippet,
             commands::update_snippet,
-            commands::move_snippet,
-            commands::set_trashed,
-            commands::purge,
+            commands::change_snippets,
+            commands::empty_trash,
             commands::checkpoint,
             commands::versions,
             commands::restore_version,
             commands::clear_history,
             commands::insert_snippet,
+            commands::clipboard_text,
             commands::is_unlocked,
             commands::unlock,
             commands::recovery_key,
@@ -214,7 +205,7 @@ fn main() {
         })
         .setup(set_up)
         .build(context)
-        .expect("could not start SimpleSnipMan")
+        .expect("could not start Offcut")
         .run(|_, event| {
             // Closing the last window leaves the tray program running; only Quit passes a code.
             if let RunEvent::ExitRequested {

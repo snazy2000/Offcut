@@ -8,12 +8,25 @@ import { CommandMenu, showHistory } from "./CommandMenu";
 import { copySnippet } from "./copySnippet";
 import { HistoryDialog } from "./HistoryDialog";
 import { FillDialog, QuestionDialog, Toast } from "./Modal";
+import { NewsDialog } from "./NewsDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { Sidebar } from "./Sidebar";
 import { SnippetEditor } from "./SnippetEditor";
 import { SnippetList } from "./SnippetList";
 import { Splitter, useWidth } from "./Splitter";
-import { attempt, loadLists, loadSettings, newSnippet, openDialog, reveal, showToast, showView, useStore } from "./store";
+import {
+  attempt,
+  loadLists,
+  loadSettings,
+  newSnippet,
+  openDialog,
+  reveal,
+  saveText,
+  showNews,
+  showToast,
+  showView,
+  useStore,
+} from "./store";
 import { RecoveryDialog, Unlock } from "./Vault";
 
 const appWindow = getCurrentWindow();
@@ -94,6 +107,7 @@ function Workspace() {
       {dialog === "settings" && <SettingsDialog />}
       {dialog === "recovery" && <RecoveryDialog />}
       {dialog === "fill" && <FillDialog />}
+      {dialog === "news" && <NewsDialog />}
       {dialog === "history" && selected !== null && <HistoryDialog id={selected} />}
     </>
   );
@@ -131,7 +145,9 @@ async function followIntent() {
   const intent = await api.takeIntent();
   if (intent?.kind === "open") await reveal(intent.id);
   if (intent?.kind === "create") await newSnippet();
+  if (intent?.kind === "save") await saveText(intent.text);
   if (intent?.kind === "say") showToast(intent.text);
+  if (intent?.kind === "updated") showNews(intent.from);
 }
 
 function onShortcut(event: KeyboardEvent) {

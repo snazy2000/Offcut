@@ -3,7 +3,7 @@ import { ClipboardCheck, Lock, Search, Star } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, signalPainted, signalReady, type Outcome, type Snippet, type SnippetRow } from "../api";
 import { FillForm } from "../FillForm";
-import { findPlaceholders } from "../placeholders";
+import { fillPlaceholders, findPlaceholders } from "../placeholders";
 import { Button, cn, Keys, LanguageDot } from "../ui";
 
 const LIMIT = 50;
@@ -79,12 +79,13 @@ export function QuickSearch() {
     if (!selected) return;
     const snippet = await api.snippet(selected.id);
     if (findPlaceholders(snippet.body).length > 0) setFilling({ snippet, paste });
-    else await insert(snippet, snippet.body, paste);
+    else await insert(snippet, {}, paste);
   }
 
-  async function insert(snippet: Snippet, text: string, paste: boolean) {
+  async function insert(snippet: Snippet, values: Record<string, string>, paste: boolean) {
     try {
-      const outcome = await api.insertSnippet(snippet.id, text, paste);
+      const { text, back } = await fillPlaceholders(snippet.body, values);
+      const outcome = await api.insertSnippet(snippet.id, text, paste, back);
       setNotPasted(PASTE_PROBLEMS[outcome] ?? "");
       if (outcome === "copied") await api.hideQuick();
     } catch (error) {
@@ -137,10 +138,9 @@ export function QuickSearch() {
       <Frame>
         <header className="border-b border-line px-4 py-3.5 text-[15px]">{snippet.title || "Untitled"}</header>
         <FillForm
-          body={snippet.body}
           placeholders={findPlaceholders(snippet.body)}
           action={paste ? "Paste" : "Copy"}
-          onDone={(text) => void insert(snippet, text, paste)}
+          onDone={(values) => void insert(snippet, values, paste)}
           onCancel={() => {
             setFilling(null);
             requestAnimationFrame(() => input.current?.focus());
@@ -250,7 +250,8 @@ function Result({
 function Preview({ snippet }: { snippet: Snippet | null }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col border-l border-line">
-      <pre className="min-h-0 flex-1 overflow-auto p-3.5 font-mono text-xs leading-5 text-soft">
+      {snippet?.notes && <p className="border-b border-line px-3.5 py-2 text-xs text-soft">{snippet.notes}</p>}
+      <pre className="min-h-0 flex-1 overflow-auto p-3.5 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-soft">
         {snippet?.secret ? "Secret. You can still paste or copy it." : snippet?.body.slice(0, PREVIEW_LENGTH)}
       </pre>
       {snippet && (snippet.language || snippet.tags.length > 0) && (

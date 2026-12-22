@@ -13,6 +13,7 @@ import {
   installUpdate,
   loadSettings,
   openDialog,
+  showNews,
   showToast,
   useStore,
 } from "./store";
@@ -56,17 +57,31 @@ export function SettingsDialog() {
               onChange={(theme) => api.setSetting("theme", theme)}
             />
           </Setting>
+          <Setting label="Search from anywhere" help={settings.hotkeyWorks ? undefined : HOTKEY_TAKEN}>
+            <HotkeyField keys={settings.hotkey} onChange={(keys) => api.setHotkey("hotkey", keys)} />
+          </Setting>
           <Setting
-            label="Search from anywhere"
-            help={settings.hotkeyWorks ? undefined : "This shortcut isn't working. Another app may be using it."}
+            label="Save selected text"
+            help={settings.saveHotkeyWorks ? "Makes a snippet from what you selected in any app." : HOTKEY_TAKEN}
           >
-            <HotkeyField hotkey={settings.hotkey} />
+            <HotkeyField
+              keys={settings.saveHotkey}
+              onChange={(keys) => api.setHotkey("save_hotkey", keys)}
+              canTurnOff
+            />
           </Setting>
           <Setting label="Enter in the search window">
             <Choice
               value={settings.enter}
               options={{ paste: "Pastes", copy: "Copies" }}
               onChange={(enter) => api.setSetting("enter", enter)}
+            />
+          </Setting>
+          <Setting label="Clipboard after pasting">
+            <Choice
+              value={settings.afterPaste}
+              options={{ restore: "What you had copied", keep: "The snippet" }}
+              onChange={(after) => api.setSetting("after_paste", after)}
             />
           </Setting>
           <Setting label="Start with Windows">
@@ -116,6 +131,9 @@ export function SettingsDialog() {
             ) : (
               <Button onClick={() => attempt(checkUpdate)}>Check now</Button>
             )}
+          </Setting>
+          <Setting label="What's new">
+            <Button onClick={() => showNews(null)}>Show</Button>
           </Setting>
           <Setting label="Check every day" help="Only asks GitHub for the newest version number.">
             <Choice
@@ -187,7 +205,17 @@ function Choice<T extends string>({
   );
 }
 
-function HotkeyField({ hotkey }: { hotkey: string }) {
+const HOTKEY_TAKEN = "This shortcut isn't working. Another app may be using it.";
+
+function HotkeyField({
+  keys,
+  onChange,
+  canTurnOff,
+}: {
+  keys: string;
+  onChange: (keys: string) => Promise<void>;
+  canTurnOff?: boolean;
+}) {
   const [listening, setListening] = useState(false);
   return (
     <Button
@@ -199,6 +227,10 @@ function HotkeyField({ hotkey }: { hotkey: string }) {
         event.stopPropagation();
         if (event.key === "Escape") return setListening(false);
         if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+        if (canTurnOff && event.key === "Backspace") {
+          setListening(false);
+          return attempt(() => onChange(""));
+        }
         const isFunctionKey = /^F\d+$/.test(event.code);
         // Without one of these the shortcut would swallow a key you type with.
         if (!event.ctrlKey && !event.altKey && !event.metaKey && !isFunctionKey) return;
@@ -210,10 +242,12 @@ function HotkeyField({ hotkey }: { hotkey: string }) {
           event.code.replace(/^(Key|Digit)/, ""),
         ];
         setListening(false);
-        attempt(() => api.setHotkey(parts.filter(Boolean).join("+")));
+        attempt(() => onChange(parts.filter(Boolean).join("+")));
       }}
     >
-      {listening ? "Press a shortcut" : hotkey.replaceAll("+", " + ")}
+      {listening
+        ? `Press a shortcut${canTurnOff ? ", or Backspace for none" : ""}`
+        : keys.replaceAll("+", " + ") || "Off"}
     </Button>
   );
 }

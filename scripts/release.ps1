@@ -1,4 +1,5 @@
 # Publishes a new version. GitHub builds it in a few minutes, and the app then offers it as an update.
+# Describe the version in CHANGELOG.md first: the app and GitHub both show that.
 # Usage: scripts\release.ps1 0.1.3
 param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version)
 
@@ -12,10 +13,15 @@ try {
     if (Invoke-Git status --porcelain) { throw 'Commit your changes first.' }
     if ((Invoke-Git branch --show-current) -ne 'main') { throw 'Switch to the main branch first.' }
 
-    $pattern = '(name = "simplesnipman"\r?\nversion = ")([^"]+)'
+    $pattern = '(name = "offcut"\r?\nversion = ")([^"]+)'
     $manifest = [IO.File]::ReadAllText("$PWD\src-tauri\Cargo.toml")
     $current = [regex]::Match($manifest, $pattern).Groups[2].Value
     if ([version]$Version -le [version]$current) { throw "The version is $current already. Use a higher one." }
+
+    $heading = "(?m)^## $([regex]::Escape($Version))\s*$"
+    if ([IO.File]::ReadAllText("$PWD\CHANGELOG.md") -notmatch $heading) {
+        throw "Describe version $Version in CHANGELOG.md first, under the heading '## $Version'."
+    }
 
     foreach ($file in 'Cargo.toml', 'Cargo.lock') {
         $path = "$PWD\src-tauri\$file"

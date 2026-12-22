@@ -119,10 +119,10 @@ export function CommandMenu() {
                   {action(
                     <Star />,
                     live.favourite ? "Remove from favourites" : "Add to favourites",
-                    () => setFavourite(live.id, !live.favourite),
+                    () => setFavourite([live.id], !live.favourite),
                   )}
                   {action(<History />, "Show history", () => showHistory(live.id), "Ctrl H")}
-                  {action(<Trash2 />, "Move to trash", () => trash(live.id))}
+                  {action(<Trash2 />, "Move to trash", () => trash([live.id]))}
                 </Command.Group>
               )}
               {found.length > 0 && (

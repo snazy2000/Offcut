@@ -5,7 +5,7 @@ import { api, type Snippet } from "../api";
 import { FillForm } from "../FillForm";
 import { findPlaceholders } from "../placeholders";
 import { Button, cn, IconButton } from "../ui";
-import { copyText } from "./copySnippet";
+import { copyFilled } from "./copySnippet";
 import { attempt, hideToast, openDialog, showError, useStore } from "./store";
 
 const PANEL =
@@ -115,13 +115,12 @@ export function FillDialog() {
   return (
     <Modal title={snippet.title || "Untitled"} className="w-[420px]">
       <FillForm
-        body={snippet.body}
         placeholders={findPlaceholders(snippet.body)}
         action="Copy"
         onCancel={() => openDialog(null)}
-        onDone={(text) => {
+        onDone={(values) => {
           openDialog(null);
-          attempt(() => copyText(snippet.id, text));
+          attempt(() => copyFilled(snippet.id, snippet.body, values));
         }}
       />
     </Modal>

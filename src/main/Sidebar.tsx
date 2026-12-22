@@ -23,6 +23,7 @@ import {
   deleteFolder,
   emptyTrash,
   installUpdate,
+  moveTo,
   newSnippet,
   openDialog,
   saveFolderName,
@@ -36,8 +37,8 @@ import {
 const SNIPPET = "application/x-snippet";
 const FOLDER = "application/x-folder";
 
-export function dragSnippet(event: DragEvent, id: number) {
-  event.dataTransfer.setData(SNIPPET, String(id));
+export function dragSnippets(event: DragEvent, ids: number[]) {
+  event.dataTransfer.setData(SNIPPET, ids.join());
   event.dataTransfer.effectAllowed = "move";
 }
 
@@ -50,7 +51,7 @@ export function Sidebar({ width }: { width: number }) {
     <nav aria-label="Folders and tags" className="flex shrink-0 flex-col" style={{ width }}>
       <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-0.5 pr-1.5 pl-4">
         <span data-tauri-drag-region className="flex-1 font-semibold">
-          SimpleSnipMan
+          Offcut
         </span>
         <IconButton label="Commands (Ctrl+K)" onClick={() => openDialog("commands")}>
           <Command className="size-4" />
@@ -65,7 +66,7 @@ export function Sidebar({ width }: { width: number }) {
           view={{ kind: "favourites" }}
           icon={<Star />}
           label="Favourites"
-          onDropSnippet={(id) => attempt(() => setFavourite(id, true))}
+          onDrop={(ids) => attempt(() => setFavourite(ids, true))}
         />
         <Place view={{ kind: "recent" }} icon={<Clock />} label="Recent" />
         <ContextMenu.Root>
@@ -75,7 +76,7 @@ export function Sidebar({ width }: { width: number }) {
                 view={{ kind: "trash" }}
                 icon={<Trash2 />}
                 label="Trash"
-                onDropSnippet={(id) => attempt(() => trash(id))}
+                onDrop={(ids) => attempt(() => trash(ids))}
               />
             </div>
           </ContextMenu.Trigger>
@@ -162,7 +163,7 @@ function DropTarget({
   accept,
   children,
 }: {
-  accept: Partial<Record<typeof SNIPPET | typeof FOLDER, (id: number) => void>>;
+  accept: Partial<Record<typeof SNIPPET | typeof FOLDER, (ids: number[]) => void>>;
   children: ReactNode;
 }) {
   const [over, setOver] = useState(false);
@@ -184,7 +185,7 @@ function DropTarget({
         if (!type) return;
         event.preventDefault();
         event.stopPropagation();
-        accept[type]?.(Number(event.dataTransfer.getData(type)));
+        accept[type]?.(event.dataTransfer.getData(type).split(",").map(Number));
       }}
     >
       {children}
@@ -196,16 +197,17 @@ function Place({
   view,
   icon,
   label,
-  onDropSnippet,
+  onDrop,
 }: {
   view: Filter;
   icon: ReactNode;
   label: string;
-  onDropSnippet?: (id: number) => void;
+  /** Gets the snippets that were dragged here. */
+  onDrop?: (ids: number[]) => void;
 }) {
   const active = useStore((s) => s.view.kind === view.kind);
   return (
-    <DropTarget accept={{ [SNIPPET]: onDropSnippet }}>
+    <DropTarget accept={{ [SNIPPET]: onDrop }}>
       <Row icon={icon} label={label} active={active} onClick={() => attempt(() => showView(view))} />
     </DropTarget>
   );
@@ -247,7 +249,7 @@ function FolderTree() {
   );
 
   return (
-    <DropTarget accept={{ [FOLDER]: (id) => attempt(() => api.moveFolder(id, null)) }}>
+    <DropTarget accept={{ [FOLDER]: ([id]) => attempt(() => api.moveFolder(id, null)) }}>
       <Heading
         end={
           <IconButton label="New folder" className="size-6" onClick={() => startNaming({ parent: null })}>
@@ -302,8 +304,8 @@ function FolderRow({
         >
           <DropTarget
             accept={{
-              [SNIPPET]: (id) => attempt(() => api.moveSnippet(id, folder.id)),
-              [FOLDER]: (id) => attempt(() => api.moveFolder(id, folder.id)),
+              [SNIPPET]: (ids) => attempt(() => moveTo(ids, folder.id)),
+              [FOLDER]: ([id]) => attempt(() => api.moveFolder(id, folder.id)),
             }}
           >
             <div style={{ paddingLeft: depth * 14 }}>

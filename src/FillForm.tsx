@@ -1,19 +1,17 @@
 import { useState } from "react";
-import { fillPlaceholders, type Placeholder } from "./placeholders";
-import { Button, Input } from "./ui";
+import type { Placeholder } from "./placeholders";
+import { Button, cn, FIELD, Input } from "./ui";
 
-/** Asks for the value of each placeholder, then hands over the finished text. */
+/** Asks for the value of each placeholder, then hands the values over. */
 export function FillForm({
-  body,
   placeholders,
   action,
   onDone,
   onCancel,
 }: {
-  body: string;
   placeholders: Placeholder[];
   action: string;
-  onDone: (text: string) => void;
+  onDone: (values: Record<string, string>) => void;
   onCancel: () => void;
 }) {
   const [values, setValues] = useState(() =>
@@ -24,7 +22,7 @@ export function FillForm({
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        onDone(fillPlaceholders(body, values));
+        onDone(values);
       }}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -32,17 +30,40 @@ export function FillForm({
         onCancel();
       }}
     >
-      {placeholders.map(({ name }, index) => (
-        <label key={name} className="flex flex-col gap-1.5">
-          <span className="text-soft">{name}</span>
-          <Input
-            autoFocus={index === 0}
-            value={values[name]}
-            onFocus={(event) => event.target.select()}
-            onChange={(event) => setValues({ ...values, [name]: event.target.value })}
-          />
-        </label>
-      ))}
+      {placeholders.map(({ name, choices }, index) => {
+        const set = (value: string) => setValues({ ...values, [name]: value });
+        return (
+          <label key={name} className="flex flex-col gap-1.5">
+            <span className="text-soft">{name}</span>
+            {choices.length > 0 ? (
+              <select
+                autoFocus={index === 0}
+                value={values[name]}
+                onChange={(event) => set(event.target.value)}
+                // A list doesn't send the form by itself, as a text field does.
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }}
+                // The browser adds 4 pixels of its own to the text in a list.
+                className={cn(FIELD, "pl-1.5")}
+              >
+                {choices.map((choice) => (
+                  <option key={choice}>{choice}</option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                autoFocus={index === 0}
+                value={values[name]}
+                onFocus={(event) => event.target.select()}
+                onChange={(event) => set(event.target.value)}
+              />
+            )}
+          </label>
+        );
+      })}
       <div className="mt-1 flex justify-end gap-2">
         <Button look="ghost" onClick={onCancel}>
           Cancel

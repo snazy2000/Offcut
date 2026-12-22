@@ -64,7 +64,7 @@ export function Unlock() {
 }
 
 export function pickBackup() {
-  return open({ title: "Choose a backup", filters: [{ name: "SimpleSnipMan backup", extensions: ["db"] }] });
+  return open({ title: "Choose a backup", filters: [{ name: "Offcut backup", extensions: ["db"] }] });
 }
 
 export function RecoveryDialog() {
